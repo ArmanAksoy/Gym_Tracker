@@ -838,6 +838,9 @@ function toggleSet(key, idx){
   if (!row) return;
 
   if (row.done) {
+    // A stray tap on a finished set used to wipe it. Ask first.
+    var what = it.warm ? it.name : (it.name + ' · set ' + (idx + 1));
+    if (!confirm('Undo ' + what + '? Its time and rest will be erased.')) return;
     row.done = false; row.rest = ''; row.ts = 0; row.work = ''; row.started = 0;
     store(); push(it); renderApp(); return;
   }
@@ -893,6 +896,7 @@ function toggleSet(key, idx){
 
 /** Ticks the whole warm-up block in one go. */
 function warmAll(on){
+  if (!on && !confirm('Undo the whole warm-up?')) return;
   var now = Date.now();
   var touched = [];
   S.items.filter(function(x){ return x.warm; }).forEach(function(it){
