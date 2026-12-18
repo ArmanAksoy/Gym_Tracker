@@ -305,6 +305,15 @@
     font-size:13px; display:none}
   #toast.on{display:block}
   #toast.win{border-color:rgba(240,166,60,.5); color:var(--amber)}
+  #alertbox{position:fixed; inset:0; z-index:90; background:rgba(0,0,0,.65); display:none;
+    align-items:center; justify-content:center; padding:24px}
+  #alertbox.on{display:flex}
+  #alertbox .in{background:var(--card); border:1px solid var(--amber); border-radius:14px;
+    padding:18px; max-width:420px; width:100%; font-size:14px; line-height:1.55}
+  #alertbox h3{margin:0 0 8px; color:var(--amber); font-size:16px}
+  #alertbox .why{color:var(--dim); font-size:12px; margin-top:10px; word-break:break-word}
+  #alertbox button{width:100%; margin-top:16px; padding:13px; border-radius:10px;
+    background:var(--card2); border:1px solid var(--line2); color:var(--txt); font-size:14px}
   .empty{color:var(--dim); font-size:13px; text-align:center; padding:34px 20px; line-height:1.7}
 
   /* one-time connection setup (proof of concept only) */
@@ -375,6 +384,7 @@
 
 <div id="sheet"><div class="inner" id="sheetBody"></div></div>
 <div id="toast"></div>
+<div id="alertbox"><div class="in"><h3 id="alerth"></h3><div id="alertt"></div><div class="why" id="alertw"></div><button id="alertok">OK</button></div></div>
 
 <script>
 /* ============================================================ POC bridge ==
@@ -391,8 +401,13 @@
       // text/plain keeps this a "simple" request, so no preflight check
       headers: { 'Content-Type': 'text/plain;charset=utf-8' },
       body: JSON.stringify({ key: CFG.key, action: action, args: args || [] })
-    }).then(function(r){ return r.json(); })
-      .then(function(j){ if (!j.ok) throw new Error(j.error || 'failed'); return j.result; });
+    }).then(function(r){
+        return r.text().then(function(t){
+          try { return JSON.parse(t); }
+          catch(e){ throw new Error('the data service sent back a web page instead of data (HTTP ' + r.status + '). The Apps Script likely needs to be re-authorized or redeployed.'); }
+        });
+      })
+      .then(function(j){ if (!j.ok) throw new Error('the data service refused: ' + (j.error || 'unknown error')); return j.result; });
   }
 
   /* The first load of the day shows what was last seen straight away, then
@@ -429,6 +444,7 @@
     }).catch(function(e){
       if (dot) dot.classList.remove('on');
       if (!useCache) bad && bad(e);
+      else if (window.syncTrouble) window.syncTrouble(e);   // showing old data: say why
     });
   }
 
@@ -1006,19 +1022,51 @@ function pump(){
         queue = queue.filter(function(q){ return q.seq !== op.seq; });
         keepQueue();
         if (op.fn === 'logSets') applyRests(res);
-        if (Q_WARNED && !queue.length){ Q_WARNED = false; toast('Back online. Everything is saved.'); }
+        if (Q_WARNED && !queue.length){ Q_WARNED = false; toast('Back online. Everything is saved.'); reload(); }
         if (queue.length) pump();        // a newer change may be waiting its turn
       })
-      .withFailureHandler(function(){
+      .withFailureHandler(function(e){
         delete Q_BUSY[op.id];
-        if (!Q_WARNED){
-          Q_WARNED = true;
-          toast('No connection. Your sets are kept on the phone and sent when you are back online.');
-        }
+        syncTrouble(e);
       });
     run[op.fn].apply(run, op.args);
   });
 }
+/**
+ * A failed save is either "no signal" (normal at the gym, a short toast is
+ * enough) or the data service itself refusing, which must not go unnoticed.
+ * A broken Apps Script answers with a Google page that the browser blocks,
+ * so it looks exactly like being offline. A no-cors probe tells the two
+ * apart: it only succeeds when the network is really up.
+ */
+function syncTrouble(e){
+  if (Q_WARNED) return;
+  Q_WARNED = true;
+  var why = (e && e.message) || 'unknown error';
+  var cfg = null; try { cfg = JSON.parse(ls('tl_api') || 'null'); } catch(x){}
+  if (!navigator.onLine || !cfg){
+    toast('No connection. Your sets are kept on the phone and sent when you are back online.');
+    return;
+  }
+  fetch(cfg.url, { method: 'GET', mode: 'no-cors', cache: 'no-store' })
+    .then(function(){ stickyAlert(why); })
+    .catch(function(){
+      toast('No connection. Your sets are kept on the phone and sent when you are back online.');
+    });
+}
+function stickyAlert(why){
+  $('alerth').textContent = 'Not saving to the sheet';
+  $('alertt').innerHTML = 'You are online, but the data service is not accepting saves.' +
+    (queue.length ? ' <b>' + queue.length + ' exercise(s)</b> are waiting on this phone.' : '') +
+    ' They are safe here and will be sent once it is fixed, so do not clear the app or its data.' +
+    '<br><br>Most likely Google needs the Apps Script re-authorized. Ask Claude to check it.';
+  $('alertw').textContent = 'Details: ' + why;
+  $('alertbox').classList.add('on');
+}
+document.addEventListener('click', function(ev){
+  if (ev.target && ev.target.id === 'alertok') $('alertbox').classList.remove('on');
+});
+
 /** Waits a few seconds for pending saves before reading the sheet back. */
 function whenSynced(fn, tries){
   tries = tries || 0;
